@@ -1,0 +1,16 @@
+# Synced mail is a disposable local copy of the mailbox — never commit it.
+Mail/
+*.log
+*.out
+
+# OS / editor cruft
+Thumbs.db
+desktop.ini
+.DS_Store
+*.swp
+.vscode/
+
+# Node (future MCP server)
+node_modules/
+.env
+dist/
