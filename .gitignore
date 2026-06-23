@@ -17,3 +17,6 @@ node_modules/
 dist/
 server/dist/
 server/node_modules/
+
+# In-memory index cache (derived; rebuilt on demand)
+server/.index/
