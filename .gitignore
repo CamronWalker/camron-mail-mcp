@@ -20,3 +20,6 @@ server/node_modules/
 
 # In-memory index cache (derived; rebuilt on demand)
 server/.index/
+
+# SDD scratch (ledger, briefs, reports)
+.superpowers/

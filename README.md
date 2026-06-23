@@ -7,7 +7,20 @@ tenant locks down). Everything runs on my own machine, like the scheduling plugi
 ## Status
 
 - ✅ **Sync engine** (`SyncAllMail.vbs`) — done.
-- 📝 **MCP server** — scoped in [`docs/MCP-FEATURES.md`](docs/MCP-FEATURES.md), not built yet.
+- ✅ **MCP server** (`server/`) — POC done: 15 tools, hybrid keyword+vector search, archive/complete via Outlook COM. See [`docs/DESKTOP-SETUP.md`](docs/DESKTOP-SETUP.md), [`docs/TESTING.md`](docs/TESTING.md), spec in [`docs/MCP-FEATURES.md`](docs/MCP-FEATURES.md).
+
+## MCP server (`server/`)
+
+Local stdio MCP server over the `Mail/` corpus — search, read, PDF, open, and **complete (archive)** mail, fully local (no MS Graph). No native dependencies: an in-memory index (keyword/regex + brute-force cosine) with embeddings via transformers.js (WASM); Outlook actions shell to VBScript; PDF via headless Edge.
+
+```powershell
+cd server
+npm install          # no C++ toolchain needed
+npm test             # 117 tests
+npm run dev          # run over stdio (or: npm run build)
+```
+
+Add it to Claude Desktop per [`docs/DESKTOP-SETUP.md`](docs/DESKTOP-SETUP.md). Tools (15): `search_mail`, `grep_mail`, `get_message`, `get_message_html`, `get_pdf`, `get_record_package`, `list_attachments`, `get_attachment`, `get_thread`, `list_recent`, `sync_status`, `sync_now`, `open_in_superhuman`, `open_in_outlook`, `complete_message`. Per-tool run permissions come from each tool's `annotations` (read-only vs action vs destructive).
 
 ## How it works
 
