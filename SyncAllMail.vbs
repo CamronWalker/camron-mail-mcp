@@ -157,26 +157,34 @@ Sub ProcessMessage(mi, folderPath)
     Dim eid : eid = NzS(mi.EntryID)
     If Len(eid) = 0 Then Exit Sub
     Dim id12 : id12 = Right(eid, 12)
-    Dim baseName : baseName = FmtFileStamp(mi.ReceivedTime) & "_" & id12
-    Dim htmlPath : htmlPath = SYNC_DIR & "\" & baseName & ".html"
+    Dim stamp : stamp = FmtFileStamp(mi.ReceivedTime)
+    ' short stem (no subject) keys the attachments folder, keeping paths short;
+    ' the .html filename carries the subject for human browsing.
+    Dim shortStem : shortStem = stamp & "_" & id12
+    Dim htmlBase : htmlBase = stamp & "_" & SubjectSlug(NzS(mi.Subject)) & "_" & id12
+    Dim htmlPath : htmlPath = SYNC_DIR & "\" & htmlBase & ".html"
 
     If g_FSO.FileExists(htmlPath) Then g_CountSkipExisting = g_CountSkipExisting + 1 : Exit Sub
 
-    ' save real (non-inline) attachments under _attachments\<baseName>\, keep original names
+    ' save real (non-inline) attachments under _attachments\<shortStem>\, keep original names
     Dim attNames : attNames = ""
-    Dim attDir : attDir = SYNC_DIR & "\" & ATT_SUBDIR & "\" & baseName
+    Dim attDir : attDir = SYNC_DIR & "\" & ATT_SUBDIR & "\" & shortStem
     g_AttCount = g_AttCount + SaveAttachments(mi, attDir, attNames)
+
+    Dim toS, ccS
+    ResolveRecipients mi, toS, ccS
 
     ' build fields
     Dim fld
     Set fld = NewMeta()
-    fld("base")       = baseName
+    fld("base")       = shortStem
     fld("entryid")    = eid
     fld("superhuman") = SuperhumanURL(mi)
-    fld("from")       = NzS(mi.SenderName) & " <" & NzS(SafeSender(mi)) & ">"
+    fld("outlook")    = OwaUrl(mi)
+    fld("from")       = NzS(mi.SenderName) & " <" & SenderSmtp(mi) & ">"
     fld("sent")       = FmtStamp(mi.ReceivedTime)
-    fld("to")         = NzS(mi.To)
-    fld("cc")         = NzS(mi.CC)
+    fld("to")         = toS
+    fld("cc")         = ccS
     fld("subject")    = NzS(mi.Subject)
     fld("folder")     = folderPath
     fld("categories") = NzS(mi.Categories)
@@ -229,14 +237,16 @@ End Function
 
 ' The visible header card placed at the top of <body>.
 Function HeaderCard(fld)
-    Dim sh : sh = fld("superhuman")
-    Dim linkLine
-    If Len(sh) > 0 Then
-        linkLine = "<a href=""" & sh & """ style=""color:#2563eb;text-decoration:none;font-weight:600;"">&#8599; Superhuman thread</a>"
-    Else
-        linkLine = "<span style=""color:#888;"">Superhuman link unavailable</span>"
+    Dim links : links = ""
+    If Len(fld("superhuman")) > 0 Then
+        links = "<a href=""" & fld("superhuman") & """ style=""color:#2563eb;text-decoration:none;font-weight:600;"">&#8599; Open in Superhuman</a>"
     End If
-    linkLine = linkLine & " <span style=""color:#999;"">&middot; EntryID:</span> <code style=""font-size:11px;color:#666;"">" & HtmlEscape(fld("entryid")) & "</code>"
+    If Len(fld("outlook")) > 0 Then
+        If Len(links) > 0 Then links = links & " <span style=""color:#cfcfcf;"">&nbsp;|&nbsp;</span> "
+        links = links & "<a href=""" & fld("outlook") & """ style=""color:#2563eb;text-decoration:none;font-weight:600;"">&#8599; Open in Outlook</a>"
+    End If
+    If Len(links) = 0 Then links = "<span style=""color:#888;"">no links available</span>"
+    Dim linkLine : linkLine = links
 
     Dim t
     t = "<div class=""wmsg-header"" style=""font-family:Segoe UI,Arial,sans-serif;font-size:13px;border:1px solid #c9c9c9;border-radius:8px;padding:12px 14px;margin:0 0 14px 0;background:#f6f7f9;color:#1a1a1a;"">"
@@ -249,8 +259,8 @@ Function HeaderCard(fld)
     t = t & HeaderRow("Subject", fld("subject"))
     t = t & "</table>"
     If Len(fld("att_html")) > 0 Then
-        t = t & "<div style=""margin-top:8px;color:#444;"">"
-        t = t & "<span style=""font-weight:600;color:#555;"">&#128206; Attachments <span style=""font-weight:400;color:#999;"">(in " & ATT_SUBDIR & "\" & fld("base") & "\)</span>:</span>"
+        t = t & "<div style=""margin-top:10px;color:#444;"">"
+        t = t & "<span style=""font-weight:700;color:#333;"">&#128206; Attachments</span> <span style=""font-weight:400;color:#999;font-size:11px;"">(in " & ATT_SUBDIR & "\" & fld("base") & "\)</span>"
         t = t & fld("att_html") & "</div>"
     End If
     t = t & "</div>"
@@ -298,7 +308,7 @@ Sub SetAttFieldsFromDisk(fld)
 End Sub
 
 Function AttUl(items)
-    AttUl = "<ul style=""margin:5px 0 0 0;padding-left:22px;color:#3a3a3a;"">" & items & "</ul>"
+    AttUl = "<ul style=""margin:4px 0 0 18px;padding-left:24px;color:#3a3a3a;line-height:1.6;"">" & items & "</ul>"
 End Function
 
 Function HeaderRow(label, val)
@@ -572,7 +582,9 @@ End Function
 Function SuperhumanURL(mi)
     Dim cid : cid = SuperhumanConvId(mi)
     If Len(cid) = 0 Then SuperhumanURL = "" : Exit Function
-    SuperhumanURL = "https://mail.superhuman.com/" & SUPERHUMAN_ACCOUNT & "/thread/" & cid & "#app"
+    ' superhuman:// protocol opens the desktop app directly (no browser "opening in
+    ' Superhuman" hand-off tab). Verified working.
+    SuperhumanURL = "superhuman://" & SUPERHUMAN_ACCOUNT & "/thread/" & cid
 End Function
 
 Function SuperhumanConvId(mi)
@@ -644,7 +656,7 @@ End Function
 Function NewMeta()
     Dim m : Set m = CreateObject("Scripting.Dictionary")
     Dim keys, k
-    keys = Array("base","entryid","superhuman","from","sent","to","cc","subject","folder","categories","att_html","has_att")
+    keys = Array("base","entryid","superhuman","outlook","from","sent","to","cc","subject","folder","categories","att_html","has_att")
     For Each k In keys : m(k) = "" : Next
     Set NewMeta = m
 End Function
@@ -670,6 +682,71 @@ Function SafeSender(mi)
     On Error Resume Next
     SafeSender = mi.SenderEmailAddress
     On Error GoTo 0
+End Function
+
+' Build "Name <smtp>; Name <smtp>" lists for To and Cc by resolving each
+' recipient's SMTP (PR_SMTP_ADDRESS), even for Exchange recipients. Falls back to
+' mi.To / mi.CC display-name strings if recipient resolution yields nothing.
+Sub ResolveRecipients(mi, ByRef toStr, ByRef ccStr)
+    toStr = "" : ccStr = ""
+    On Error Resume Next
+    Dim rcp, nm, sm, a2, disp
+    For Each rcp In mi.Recipients
+        nm = NzS(rcp.Name)
+        sm = NzS(rcp.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x39FE001F"))
+        Err.Clear
+        If Len(sm) = 0 Or InStr(sm, "@") = 0 Then
+            a2 = NzS(rcp.Address)
+            If InStr(a2, "@") > 0 Then sm = a2 Else sm = ""
+        End If
+        If Len(sm) > 0 Then disp = nm & " <" & sm & ">" Else disp = nm
+        If rcp.Type = 2 Then            ' olCC
+            If Len(ccStr) > 0 Then ccStr = ccStr & "; "
+            ccStr = ccStr & disp
+        Else                            ' olTo (and anything else)
+            If Len(toStr) > 0 Then toStr = toStr & "; "
+            toStr = toStr & disp
+        End If
+    Next
+    On Error GoTo 0
+    If Len(toStr) = 0 Then toStr = NzS(mi.To)
+    If Len(ccStr) = 0 Then ccStr = NzS(mi.CC)
+End Sub
+
+' Filename-safe slug of the subject: strip invalid chars, collapse spaces, cap length.
+Function SubjectSlug(s)
+    Dim r : r = NzS(s)
+    r = Replace(r, vbTab, " ") : r = Replace(r, vbCr, " ") : r = Replace(r, vbLf, " ")
+    Dim bad, i
+    bad = Array("<", ">", ":", """", "/", "\", "|", "?", "*")
+    For i = LBound(bad) To UBound(bad) : r = Replace(r, CStr(bad(i)), "") : Next
+    Do While InStr(r, "  ") > 0 : r = Replace(r, "  ", " ") : Loop
+    r = Trim(r)
+    If Len(r) > 60 Then r = Trim(Left(r, 60))
+    If Len(r) = 0 Then r = "(no subject)"
+    SubjectSlug = r
+End Function
+
+' Real SMTP address of the sender, even for Exchange (EX) senders where
+' SenderEmailAddress returns an /O=EXCHANGELABS/... DN. Uses PR_SENDER_SMTP_ADDRESS,
+' falls back to sent-representing SMTP, then to SenderEmailAddress.
+Function SenderSmtp(mi)
+    Dim a : a = ""
+    On Error Resume Next
+    a = mi.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x5D01001F")
+    If Len(NzS(a)) = 0 Then a = mi.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x5D02001F")
+    On Error GoTo 0
+    Err.Clear
+    a = NzS(a)
+    If Len(a) = 0 Or InStr(a, "@") = 0 Then a = NzS(SafeSender(mi))   ' fallback (skip DN-only)
+    SenderSmtp = a
+End Function
+
+' Outlook-on-the-web (OWA) deep link to open this message online.
+' TODO: format pending one live OWA message URL to reverse-engineer the item id
+' (same approach used for the Superhuman link). Returns "" until then.
+Function OwaUrl(mi)
+    OwaUrl = ""
 End Function
 
 Function HtmlEscape(s)

@@ -13,8 +13,8 @@ tenant locks down). Everything runs on my own machine, like the scheduling plugi
 
 ```
 Outlook (classic, COM) ──> SyncAllMail.vbs ──> Mail/   (gitignored, local only)
-   hourly + on-demand                            ├─ <date>_<HHMM>_<id>.html   one self-contained message
-                                                 ├─ _attachments/<stem>/…     non-inline attachments
+   hourly + on-demand                            ├─ <date>_<HHMM>_<subject>_<id>.html  one self-contained message
+                                                 ├─ _attachments/<date>_<HHMM>_<id>/…  non-inline attachments
                                                  ├─ _index.tsv                metadata manifest
                                                  └─ _last-sync.txt            timestamp + counts
 ```
@@ -22,10 +22,16 @@ Outlook (classic, COM) ──> SyncAllMail.vbs ──> Mail/   (gitignored, loca
 Each message is **one self-contained `.html`**, print-to-PDF ready:
 
 - A machine-readable `<!--WMETA … -->` block at the top (used to rebuild `_index.tsv`).
-- A visible header card: Superhuman thread link, EntryID, From / Sent / To / Cc /
-  Subject, and a `<ul>` of attachment filenames **exactly as attached**.
+- A visible header card: an **Open in Superhuman** link (`superhuman://` protocol —
+  opens the app directly, no browser hand-off tab), then From / Sent / To / Cc /
+  Subject. `From` and every `To`/`Cc` recipient are shown as `Name <smtp@email>`
+  (real SMTP resolved even for Exchange senders). Below that, a bold **Attachments**
+  heading and an indented `<ul>` of attachment filenames **exactly as attached**.
 - The message's rich HTML body with embedded (`cid:`) images inlined as base64
   `data:` URIs (so it renders anywhere). Plain-text-only mail is wrapped in `<pre>`.
+
+Filenames carry the subject for easy browsing:
+`<date>_<HHMM>_<subject, sanitized & capped>_<id>.html`.
 
 `Mail/` is **gitignored** — it's a disposable copy of the mailbox, never committed.
 
