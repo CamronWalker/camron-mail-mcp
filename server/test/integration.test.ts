@@ -22,6 +22,7 @@ const stubCorpus = {
   readIndexTsv: () => [],
   lastSync: () => "",
   listMessages: () => [],
+  invalidateCache: () => {},
 };
 
 const stubBridge = {

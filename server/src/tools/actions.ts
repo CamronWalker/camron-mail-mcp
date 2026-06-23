@@ -11,6 +11,7 @@ import { z } from "zod";
 import { execFile as _execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { invalidateCache as storeInvalidateCache } from "../index/store.ts";
 
 const execFile = promisify(_execFile);
 
@@ -33,6 +34,7 @@ export interface ActionDeps {
   corpus: {
     readMessage(idOrStem: string): { meta: Record<string, string>; text: string; file: string; stem: string; html: string } | null;
     entryIdOf(idOrStem: string): string | null;
+    invalidateCache(): void;
   };
 }
 
@@ -74,6 +76,8 @@ export function buildActionHandlers(
   async function sync_now(_args: Record<string, unknown>): Promise<ToolResult> {
     try {
       const result = await bridge.syncNow();
+      corpus.invalidateCache();
+      storeInvalidateCache();
       return ok({ stdout: result.stdout.slice(-500), code: result.code });
     } catch (e) {
       return err(e instanceof Error ? e.message : String(e));

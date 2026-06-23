@@ -51,6 +51,7 @@ const fakeCorpus = {
     return null;
   },
   entryIdOf: (id: string) => (id === "test-stem" ? FAKE_ENTRY_ID : null),
+  invalidateCache: () => {},
 };
 
 const deps = { bridge: fakeBridge, corpus: fakeCorpus };

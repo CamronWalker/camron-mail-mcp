@@ -206,7 +206,11 @@ export function buildReadHandlers(
 
       const entries = await store.ensureIndex();
       const threadEntries = entries
-        .filter((e) => e.superhuman.includes(convId))
+        .filter((e) => {
+          if (!e.superhuman) return false;
+          const m = e.superhuman.match(/\/thread\/([^/?#]+)/);
+          return m ? m[1] === convId : false;
+        })
         .sort((a, b) => a.received.localeCompare(b.received))
         .map(({ vector: _v, ...rest }) => rest); // drop vector field
 
@@ -224,10 +228,14 @@ export function buildReadHandlers(
       const from = args.from as string | undefined;
       const limit = (args.limit as number) ?? 20;
 
+      // normalize: "2026-06-22T14:30:00Z" → "2026-06-22 14:30"
+      const normalizeSince = (s: string) => s.replace("T", " ").replace(/Z.*$/, "").slice(0, 16);
+      const sinceNorm = since ? normalizeSince(since) : undefined;
+
       let rows = corpus.readIndexTsv();
 
-      if (since) {
-        rows = rows.filter((r) => r.received >= since);
+      if (sinceNorm) {
+        rows = rows.filter((r) => r.received >= sinceNorm);
       }
       if (from) {
         const fromLower = from.toLowerCase();

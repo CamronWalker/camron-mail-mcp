@@ -157,6 +157,11 @@ export function getEntries(): IndexEntry[] {
   return _cache ?? [];
 }
 
+/** Clear the in-memory cache (call after a sync to force index rebuild). */
+export function invalidateCache(): void {
+  _cache = null;
+}
+
 // ---------------------------------------------------------------------------
 // buildIndex
 // ---------------------------------------------------------------------------
@@ -200,16 +205,6 @@ export async function buildIndex(
 
   for (let i = 0; i < limit; i++) {
     const msg = messages[i];
-
-    // Freshness check: if we already have this stem and the file size hasn't
-    // changed, reuse the existing entry.
-    const currentSize = (() => {
-      try {
-        return fs.statSync(msg.file).size;
-      } catch {
-        return -1;
-      }
-    })();
 
     const existing_entry = existing.get(msg.stem);
 
