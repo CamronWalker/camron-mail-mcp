@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildActionHandlers, registerActionTools } from "../src/tools/actions.ts";
-import type { Bridge } from "../src/tools/actions.ts";
+import type { Bridge, ActionDeps } from "../src/tools/actions.ts";
 
 // ---------------------------------------------------------------------------
 // Fake bridge
@@ -106,6 +106,48 @@ test("open_in_superhuman rejects missing id", async () => {
   const result = (await handlers["open_in_superhuman"]({ id: "nonexistent" })) as HandlerResult;
 
   assert.ok(result.isError, "Expected isError: true for unknown id");
+});
+
+test("open_in_superhuman rejects hostile link (command injection attempt)", async () => {
+  // A corpus entry whose superhuman URL contains shell metacharacters.
+  // The handler must return isError:true and must NOT call execFile.
+  let execFileCalled = false;
+
+  const hostileLink = `superhuman://x" & calc & "`;
+  const hostileCorpus: ActionDeps["corpus"] = {
+    readMessage: (id: string) => {
+      if (id === "hostile-stem")
+        return {
+          meta: { superhuman: hostileLink, entryid: "FAKE" },
+          text: "hostile",
+          file: "hostile.html",
+          stem: "hostile-stem",
+          html: "",
+        };
+      return null;
+    },
+    entryIdOf: (id: string) => (id === "hostile-stem" ? "FAKE" : null),
+    invalidateCache: () => {},
+  };
+
+  // Wrap bridge to detect if execFile path is triggered via bridge.display
+  // (execFile inside open_in_superhuman is module-internal; we verify via
+  //  the isError guard instead — no process should be spawned).
+  const handlers = buildActionHandlers({
+    bridge: fakeBridge,
+    corpus: hostileCorpus,
+  });
+
+  const result = (await handlers["open_in_superhuman"]({ id: "hostile-stem" })) as HandlerResult;
+
+  assert.ok(result.isError, `Expected isError: true for hostile link, got: ${JSON.stringify(result)}`);
+  // execFile is not injectable in this handler; we verify via the guard logic
+  // by confirming the result came back as an error without throwing.
+  assert.ok(
+    result.content[0].text.toLowerCase().includes("valid superhuman link") ||
+    result.content[0].text.toLowerCase().includes("error"),
+    `Error message should describe the validation failure: ${result.content[0].text}`
+  );
 });
 
 test("complete_message has destructiveHint: true", () => {

@@ -76,6 +76,9 @@ export function buildActionHandlers(
   async function sync_now(_args: Record<string, unknown>): Promise<ToolResult> {
     try {
       const result = await bridge.syncNow();
+      if (result.code !== 0) {
+        return err(`sync failed with exit code ${result.code}: ${result.stdout.slice(-500)}`);
+      }
       corpus.invalidateCache();
       storeInvalidateCache();
       return ok({ stdout: result.stdout.slice(-500), code: result.code });
@@ -93,11 +96,11 @@ export function buildActionHandlers(
       if (!msg) return err(`Message not found: ${id}`);
 
       const link = msg.meta.superhuman;
-      if (!link || !link.startsWith("superhuman://")) {
+      if (!link || !/^superhuman:\/\/[A-Za-z0-9@._\/=+-]+$/.test(link)) {
         return err(`No valid superhuman link for message: ${id}`);
       }
 
-      await execFile("cmd", ["/c", "start", "", link]);
+      await execFile("rundll32.exe", ["url.dll,FileProtocolHandler", link]);
       return ok({ ok: true, link });
     } catch (e) {
       return err(e instanceof Error ? e.message : String(e));
@@ -116,6 +119,9 @@ export function buildActionHandlers(
       if (!entryId) return err(`EntryID not found for message: ${id}`);
 
       const result = await bridge.display(entryId);
+      if (!result.ok) {
+        return err(`open_in_outlook failed for message: ${id}`);
+      }
       return ok(result);
     } catch (e) {
       return err(e instanceof Error ? e.message : String(e));
@@ -131,6 +137,9 @@ export function buildActionHandlers(
       if (!entryId) return err(`Message not found: ${id}`);
 
       const result = await bridge.archive(entryId);
+      if (!result.ok) {
+        return err(`archive failed for message: ${id} — ${result.message}`);
+      }
       return ok(result);
     } catch (e) {
       return err(e instanceof Error ? e.message : String(e));

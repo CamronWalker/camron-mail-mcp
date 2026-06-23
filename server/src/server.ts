@@ -8,6 +8,9 @@ import * as bridge from "./outlook/bridge.ts";
 import { registerReadTools } from "./tools/read.ts";
 import { registerActionTools } from "./tools/actions.ts";
 
+process.on("unhandledRejection", e => console.error(e));
+process.on("uncaughtException", e => console.error(e));
+
 const server = new McpServer({
   name: "camron-mail-mcp",
   version: "0.1.0",

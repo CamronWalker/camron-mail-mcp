@@ -19,6 +19,7 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { pathToFileURL } from "node:url";
 import { PDFDocument } from "pdf-lib";
 import { listMessages } from "../mail/corpus.ts";
 import { attachmentsOf } from "../mail/corpus.ts";
@@ -58,7 +59,9 @@ function htmlPathForStem(stem: string): string | null {
 }
 
 function tempPdfPath(label: string): string {
-  return path.join(os.tmpdir(), `camron-mail-${label}-${Date.now()}.pdf`);
+  // temp PDFs are not auto-deleted (POC)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camron-mail-"));
+  return path.join(dir, `${label}-${Date.now()}.pdf`);
 }
 
 // ---------------------------------------------------------------------------
@@ -86,9 +89,7 @@ export async function messagePdf(stem: string): Promise<string> {
 
   const outPath = tempPdfPath(stem.slice(-12)); // use id12 for uniqueness
 
-  // file:// URL — forward slashes, encode spaces
-  const fileUrl =
-    "file:///" + htmlPath.replace(/\\/g, "/").replace(/ /g, "%20");
+  const fileUrl = pathToFileURL(htmlPath).href;
 
   await execFile(browser, [
     "--headless",

@@ -79,12 +79,12 @@ test("getEntries() returns an array", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Test: round-trip persist + loadIndex using a temp directory
-// Achieved by writing meta.json + vectors.bin manually and reading them back
-// via a local copy of the loader logic.
+// Test: round-trip persist + loadIndex via the REAL loadIndex() using INDEX_DIR
+// The INDEX_DIR env var is set before importing the module so loadIndex reads
+// from the temp directory rather than the production .index/ folder.
 // ---------------------------------------------------------------------------
 
-test("meta.json + vectors.bin round-trip (manual)", () => {
+test("meta.json + vectors.bin round-trip via real loadIndex()", async () => {
   const EMBED_DIM = 384;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "store-test-"));
 
@@ -107,23 +107,32 @@ test("meta.json + vectors.bin round-trip (manual)", () => {
     // Second entry stays all-zero (sentinel for null vector)
     fs.writeFileSync(path.join(tmpDir, "vectors.bin"), buf);
 
-    // Read back manually (mirrors loadIndex logic)
-    const rawMeta = JSON.parse(fs.readFileSync(path.join(tmpDir, "meta.json"), "utf8"));
-    const rawBuf = fs.readFileSync(path.join(tmpDir, "vectors.bin"));
-    const vecData = new Float32Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength / 4);
+    // Point the store module at the temp dir via INDEX_DIR env var,
+    // then import a fresh copy of the module to exercise the real loadIndex().
+    const origIndexDir = process.env.INDEX_DIR;
+    process.env.INDEX_DIR = tmpDir;
+    let loadedFromReal: IndexEntry[] = [];
+    try {
+      // Dynamic re-import forces the module to re-evaluate paths using INDEX_DIR.
+      // Node caches modules by specifier; append a cache-busting query param.
+      const { loadIndex: realLoadIndex } = await import(
+        `../src/index/store.ts?t=${Date.now()}`
+      );
+      loadedFromReal = realLoadIndex();
+    } finally {
+      if (origIndexDir === undefined) {
+        delete process.env.INDEX_DIR;
+      } else {
+        process.env.INDEX_DIR = origIndexDir;
+      }
+    }
 
-    const loaded: IndexEntry[] = rawMeta.map((m: Omit<IndexEntry, "vector">, i: number) => {
-      const slice = vecData.slice(i * EMBED_DIM, (i + 1) * EMBED_DIM);
-      const norm = slice.reduce((s: number, v: number) => s + v * v, 0);
-      return { ...m, vector: norm > 0 ? Array.from(slice) : null };
-    });
-
-    assert.equal(loaded.length, 2);
-    assert.equal(loaded[0].subject, "Invoice #001");
-    assert.equal(loaded[1].subject, "Meeting notes");
-    assert.ok(loaded[0].vector !== null, "first entry should have vector");
-    assert.equal(loaded[0].vector!.length, EMBED_DIM);
-    assert.equal(loaded[1].vector, null, "second entry (all-zero) should be null");
+    assert.equal(loadedFromReal.length, 2, `Expected 2 entries from real loadIndex(), got ${loadedFromReal.length}`);
+    assert.equal(loadedFromReal[0].subject, "Invoice #001");
+    assert.equal(loadedFromReal[1].subject, "Meeting notes");
+    assert.ok(loadedFromReal[0].vector !== null, "first entry should have vector");
+    assert.equal(loadedFromReal[0].vector!.length, EMBED_DIM);
+    assert.equal(loadedFromReal[1].vector, null, "second entry (all-zero) should be null");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

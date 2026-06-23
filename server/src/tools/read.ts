@@ -199,8 +199,9 @@ export function buildReadHandlers(
       if (!msg) return err(`Message not found: ${id}`);
 
       const superhumanUrl = msg.meta.superhuman ?? "";
-      // Extract convId: segment after "/thread/" in superhuman://a/thread/CONVID
-      const threadMatch = superhumanUrl.match(/\/thread\/([^/]+)/);
+      // Shared regex: extract segment after "/thread/" in superhuman://a/thread/CONVID
+      const THREAD_ID_RE = /\/thread\/([^/?#]+)/;
+      const threadMatch = superhumanUrl.match(THREAD_ID_RE);
       if (!threadMatch) return err(`No thread ID found in superhuman URL: ${superhumanUrl}`);
       const convId = threadMatch[1];
 
@@ -208,7 +209,7 @@ export function buildReadHandlers(
       const threadEntries = entries
         .filter((e) => {
           if (!e.superhuman) return false;
-          const m = e.superhuman.match(/\/thread\/([^/?#]+)/);
+          const m = e.superhuman.match(THREAD_ID_RE);
           return m ? m[1] === convId : false;
         })
         .sort((a, b) => a.received.localeCompare(b.received))

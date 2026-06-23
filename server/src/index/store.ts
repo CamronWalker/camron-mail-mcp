@@ -49,7 +49,8 @@ const __dirname = path.dirname(__filename);
 
 // server/src/index/ → server/ (two levels up from __dirname)
 const serverDir = path.resolve(__dirname, "..", "..");
-const indexDir = path.join(serverDir, ".index");
+// INDEX_DIR env var allows tests to redirect the cache to a temp directory.
+const indexDir = process.env.INDEX_DIR ?? path.join(serverDir, ".index");
 const metaPath = path.join(indexDir, "meta.json");
 const vectorsPath = path.join(indexDir, "vectors.bin");
 

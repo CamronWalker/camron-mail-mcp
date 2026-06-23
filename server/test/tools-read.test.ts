@@ -68,25 +68,38 @@ test("search_mail keyword finds at least 1 hit", { skip: !MAIL_PRESENT ? "Mail d
   const messages = corpus.listMessages();
   assert.ok(messages.length > 0, "mailDir has at least one message");
 
-  // Get a word from the first message's subject (from index if available)
   const handlers = buildReadHandlers(deps);
 
-  // Use a generic query that's likely to appear somewhere
-  const result = await callHandler(handlers, "search_mail", {
-    query: "the",
-    limit: 5,
-    semantic: false,
-  });
+  // Try a set of common terms likely to appear in real mail corpus.
+  // Use keyword (non-semantic) search so results come from actual indexed body text.
+  const CANDIDATE_TERMS = ["Schedule", "Wellington", "the", "email", "project"];
+  let parsed: unknown[] = [];
 
-  assert.ok(!result.isError, `Expected no error, got: ${result.content[0]?.text}`);
-  const text = result.content[0].text;
-  // May return empty array if nothing matches — just confirm it's valid JSON array
-  const parsed = JSON.parse(text);
-  assert.ok(Array.isArray(parsed), "Result should be a JSON array");
+  for (const term of CANDIDATE_TERMS) {
+    const result = await callHandler(handlers, "search_mail", {
+      query: term,
+      limit: 5,
+      semantic: false,
+    });
 
-  // If there are results, check they have the stem field
-  if (parsed.length > 0) {
-    assert.ok("stem" in parsed[0], `Expected "stem" field in Hit: ${JSON.stringify(parsed[0])}`);
+    assert.ok(!result.isError, `Expected no error for query "${term}", got: ${result.content[0]?.text}`);
+    const candidate = JSON.parse(result.content[0].text);
+    assert.ok(Array.isArray(candidate), "Result should be a JSON array");
+
+    if (candidate.length > 0) {
+      parsed = candidate;
+      break;
+    }
+  }
+
+  // If the corpus has messages, at least one term must match.
+  // An empty result across ALL candidate terms means the index is broken.
+  if (messages.length > 0) {
+    assert.ok(
+      parsed.length > 0,
+      `search_mail returned 0 hits across all candidate terms [${CANDIDATE_TERMS.join(", ")}] — corpus has ${messages.length} messages but none matched`
+    );
+    assert.ok("stem" in (parsed[0] as Record<string, unknown>), `Expected "stem" field in first hit: ${JSON.stringify(parsed[0])}`);
   }
 });
 
