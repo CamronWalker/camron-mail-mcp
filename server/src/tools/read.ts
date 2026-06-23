@@ -291,6 +291,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
       limit: z.number().int().positive().default(10).describe("Maximum number of results"),
       semantic: z.boolean().default(true).describe("Use semantic (hybrid) search; false = keyword only"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.search_mail(args as Record<string, unknown>)
   );
 
@@ -302,6 +303,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
       regex: z.boolean().default(false).describe("Treat pattern as a regular expression"),
       limit: z.number().int().positive().default(20).describe("Maximum number of results"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.grep_mail(args as Record<string, unknown>)
   );
 
@@ -311,6 +313,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
     {
       id: z.string().describe("Message stem, .html filename, or EntryID"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.get_message(args as Record<string, unknown>)
   );
 
@@ -320,6 +323,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
     {
       id: z.string().describe("Message stem, .html filename, or EntryID"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.get_message_html(args as Record<string, unknown>)
   );
 
@@ -329,6 +333,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
     {
       id: z.string().describe("Message stem, .html filename, or EntryID"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.get_pdf(args as Record<string, unknown>)
   );
 
@@ -338,6 +343,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
     {
       id: z.string().describe("Message stem, .html filename, or EntryID"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.get_record_package(args as Record<string, unknown>)
   );
 
@@ -347,6 +353,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
     {
       id: z.string().describe("Message stem, .html filename, or EntryID"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.list_attachments(args as Record<string, unknown>)
   );
 
@@ -357,6 +364,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
       id: z.string().describe("Message stem, .html filename, or EntryID"),
       filename: z.string().describe("Attachment filename (exact match)"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.get_attachment(args as Record<string, unknown>)
   );
 
@@ -366,6 +374,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
     {
       id: z.string().describe("Message stem, .html filename, or EntryID"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.get_thread(args as Record<string, unknown>)
   );
 
@@ -377,6 +386,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
       from: z.string().optional().describe("Filter by sender name (case-insensitive substring match)"),
       limit: z.number().int().positive().default(20).describe("Maximum number of results"),
     },
+    { readOnlyHint: true },
     async (args) => handlers.list_recent(args as Record<string, unknown>)
   );
 
@@ -384,6 +394,7 @@ export function registerReadTools(server: McpServer, deps: ReadDeps): void {
     "sync_status",
     "Return the last sync timestamp and total message count.",
     {},
+    { readOnlyHint: true },
     async (args) => handlers.sync_status(args as Record<string, unknown>)
   );
 }
