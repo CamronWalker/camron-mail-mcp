@@ -1,5 +1,6 @@
 # Synced mail is a disposable local copy of the mailbox — never commit it.
-Mail/
+# Anchored to repo root so it doesn't shadow server/src/mail/ or similar paths.
+/Mail/
 *.log
 *.out
 
