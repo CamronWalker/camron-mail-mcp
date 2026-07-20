@@ -21,6 +21,11 @@
 '   /migrate               one-time: convert legacy <base>.txt -> <base>.html
 '                          (lossless from the .txt), delete the .txt, reindex.
 '                          No Outlook needed.
+'   /repair                one-time: re-open every already-synced message in
+'                          Outlook and backfill any real attachments that are
+'                          missing on disk, rewriting those .html in place.
+'                          Needs Outlook. Fixes archives synced before the
+'                          inline-detection fix. Idempotent — safe to re-run.
 ' ============================================================================
 
 ' --- Config -----------------------------------------------------------------
@@ -29,6 +34,11 @@ SYNC_DIR = "C:\Users\camron\code\Camron Mail MCP\Mail"
 
 Dim ATT_SUBDIR           : ATT_SUBDIR = "_attachments"
 Dim DAYS_BACK            : DAYS_BACK = 60
+' Self-heal: on every run, re-check already-synced messages (in the DAYS_BACK
+' window) and backfill any real attachments now present but missing on disk,
+' rewriting those .html. Keeps the archive correct even for attachments that
+' download late. The one-time /repair mode does the same across the whole archive.
+Dim SELF_HEAL            : SELF_HEAL = True
 Dim SKIP_PROCESSED_CATEGORY : SKIP_PROCESSED_CATEGORY = False
 Dim PROCESSED_CATEGORY   : PROCESSED_CATEGORY = "WLG-Processed"
 
@@ -60,10 +70,11 @@ End If
 
 ' --- Globals ----------------------------------------------------------------
 Dim g_MyName, g_CountNew, g_CountSkipExisting, g_CountSkipSelfReminder
-Dim g_AttCount, g_StartDate, g_FSO, g_ns
+Dim g_AttCount, g_StartDate, g_FSO, g_ns, g_CountRepaired
 
 g_StartDate = DateAdd("d", -DAYS_BACK, Date)
 g_CountNew = 0 : g_CountSkipExisting = 0 : g_CountSkipSelfReminder = 0 : g_AttCount = 0
+g_CountRepaired = 0
 Set g_FSO = CreateObject("Scripting.FileSystemObject")
 EnsureFolder SYNC_DIR
 
@@ -87,6 +98,13 @@ On Error Resume Next
 g_ns.Logon
 g_MyName = g_ns.CurrentUser.Name
 On Error GoTo 0
+
+' ---- /repair : backfill attachments across the whole synced archive ---------
+If g_Mode = "repair" Then
+    RepairArchive
+    RebuildIndex
+    WScript.Quit 0
+End If
 
 ' --- Scan: Inbox + Sent + every store's Archive subtree ---------------------
 On Error Resume Next
@@ -114,18 +132,21 @@ RebuildIndex
 WriteUtf8NoBom SYNC_DIR & "\_last-sync.txt", _
     FmtStamp(Now) & vbCrLf & "New: " & g_CountNew & vbCrLf & _
     "Already on disk: " & g_CountSkipExisting & vbCrLf & _
+    "Repaired (attachments backfilled): " & g_CountRepaired & vbCrLf & _
     "Skipped self-reminders: " & g_CountSkipSelfReminder & vbCrLf & _
     "New attachments: " & g_AttCount & vbCrLf
 
 LogLine "OK     new=" & g_CountNew & " ondisk=" & g_CountSkipExisting & _
+        " repaired=" & g_CountRepaired & _
         " selfrem=" & g_CountSkipSelfReminder & " att=" & g_AttCount & " -> " & SYNC_DIR
 
 ' Completion summary: a popup when double-clicked (wscript) or a console line
 ' (cscript). Suppressed for the scheduled task, which runs with wscript //B.
 WScript.Echo "Mail sync complete." & vbCrLf & vbCrLf & _
-    "New messages:   " & g_CountNew & vbCrLf & _
-    "Already on disk: " & g_CountSkipExisting & vbCrLf & _
-    "New attachments: " & g_AttCount & vbCrLf & vbCrLf & _
+    "New messages:    " & g_CountNew & vbCrLf & _
+    "Already on disk:  " & g_CountSkipExisting & vbCrLf & _
+    "Repaired (att):   " & g_CountRepaired & vbCrLf & _
+    "New attachments:  " & g_AttCount & vbCrLf & vbCrLf & _
     "Folder: " & SYNC_DIR
 
 ' ============================================================================
@@ -164,21 +185,55 @@ Sub ProcessMessage(mi, folderPath)
     Dim htmlBase : htmlBase = stamp & "_" & SubjectSlug(NzS(mi.Subject)) & "_" & id12
     Dim htmlPath : htmlPath = SYNC_DIR & "\" & htmlBase & ".html"
 
-    If g_FSO.FileExists(htmlPath) Then g_CountSkipExisting = g_CountSkipExisting + 1 : Exit Sub
+    Dim exists : exists = g_FSO.FileExists(htmlPath)
 
-    ' save real (non-inline) attachments under _attachments\<shortStem>\, keep original names
+    ' Already synced: skip fast unless self-heal is on AND it carries attachments
+    ' (the only thing worth revisiting). This keeps the common case cheap.
+    If exists Then
+        If Not SELF_HEAL Then g_CountSkipExisting = g_CountSkipExisting + 1 : Exit Sub
+        If mi.Attachments.Count = 0 Then g_CountSkipExisting = g_CountSkipExisting + 1 : Exit Sub
+    End If
+
+    ' Body is needed both to build the .html and to tell inline images (referenced
+    ' by cid: in the body) from real document attachments — so fetch it first.
+    Dim htmlBody : htmlBody = ""
+    On Error Resume Next
+    htmlBody = mi.HTMLBody
+    On Error GoTo 0
+
+    ' Save real (non-inline) attachments under _attachments\<shortStem>\, original
+    ' names, idempotently. Returns how many were NEWLY written this run.
     Dim attNames : attNames = ""
     Dim attDir : attDir = SYNC_DIR & "\" & ATT_SUBDIR & "\" & shortStem
-    g_AttCount = g_AttCount + SaveAttachments(mi, attDir, attNames)
+    Dim newlySaved : newlySaved = SaveAttachments(mi, attDir, attNames, htmlBody)
+    g_AttCount = g_AttCount + newlySaved
 
+    If exists Then
+        ' Self-heal: rewrite the .html only when we actually backfilled something,
+        ' so the header + index reflect the now-complete attachment set.
+        If newlySaved > 0 Then
+            WriteMessageHtml mi, folderPath, htmlPath, shortStem, attNames, htmlBody
+            g_CountRepaired = g_CountRepaired + 1
+        Else
+            g_CountSkipExisting = g_CountSkipExisting + 1
+        End If
+        Exit Sub
+    End If
+
+    WriteMessageHtml mi, folderPath, htmlPath, shortStem, attNames, htmlBody
+    g_CountNew = g_CountNew + 1
+End Sub
+
+' Build the self-contained .html for a live message and write it to htmlPath
+' (overwriting). Shared by the new-message, self-heal, and /repair paths.
+Sub WriteMessageHtml(mi, folderPath, htmlPath, shortStem, attNames, htmlBody)
     Dim toS, ccS
     ResolveRecipients mi, toS, ccS
 
-    ' build fields
     Dim fld
     Set fld = NewMeta()
     fld("base")       = shortStem
-    fld("entryid")    = eid
+    fld("entryid")    = NzS(mi.EntryID)
     fld("superhuman") = SuperhumanURL(mi)
     fld("outlook")    = OwaUrl(mi)
     fld("from")       = NzS(mi.SenderName) & " <" & SenderSmtp(mi) & ">"
@@ -190,20 +245,13 @@ Sub ProcessMessage(mi, folderPath)
     fld("categories") = NzS(mi.Categories)
     SetAttFieldsFromNames fld, attNames
 
-    Dim htmlBody : htmlBody = ""
-    On Error Resume Next
-    htmlBody = mi.HTMLBody
-    On Error GoTo 0
-
     Dim html
     If Len(htmlBody) > 0 Then
         html = BuildRichHtml(mi, fld, htmlBody)
     Else
         html = BuildSynthHtml(fld, NzS(mi.Body))
     End If
-
     WriteUtf8 htmlPath, html
-    g_CountNew = g_CountNew + 1
 End Sub
 
 ' ============================================================================
@@ -345,49 +393,81 @@ End Function
 ' ============================================================================
 '  Attachments  (saved under _attachments\<id12>\ ; inline/sig images skipped)
 ' ============================================================================
-' Saves real (non-inline) attachments and returns, via namesOut, the ORIGINAL
-' filenames exactly as attached (vbLf-joined) — a faithful record independent of
-' the sanitized/deduped names written to disk.
-Function SaveAttachments(mi, attDir, ByRef namesOut)
+' Saves real (non-inline) attachments into attDir, keeping their ORIGINAL names,
+' and returns via namesOut the full list of real-attachment original filenames
+' (vbLf-joined) — whether newly saved this run or already present from a prior run.
+' The return value is the count NEWLY written this call (0 => nothing to backfill).
+'
+' Idempotent: names are deduped by ORDER of appearance within the message (a 2nd
+' "image.png" becomes "01_image.png"), which matches the on-disk names from earlier
+' runs, so an attachment already saved is recognised and NOT written again. This is
+' what makes self-heal / repair safe to run repeatedly.
+'
+' htmlBody is passed so IsInlineAtt can tell an embedded body image (its cid is
+' referenced by "cid:" in the body) from a real document that merely carries a cid.
+Function SaveAttachments(mi, attDir, ByRef namesOut, htmlBody)
     namesOut = ""
-    Dim n : n = 0
+    Dim newN : newN = 0
     If mi.Attachments.Count = 0 Then SaveAttachments = 0 : Exit Function
 
-    Dim att, hidden, cid, fn, isInline, safe, outPath, k, names
+    Dim att, fn, safe, target, outPath, names, used, key
     names = ""
+    Set used = CreateObject("Scripting.Dictionary")
     For Each att In mi.Attachments
-        hidden = False : cid = ""
-        On Error Resume Next
-        hidden = att.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x7FFE000B")
-        cid = att.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x3712001F")
-        If Len(NzS(cid)) = 0 Then cid = att.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x3712001E")
-        On Error GoTo 0
-        Err.Clear
         fn = NzS(att.FileName)
-        ' Inline (embedded in the HTML body) = has a Content-ID, or is hidden.
-        ' Those are NOT document attachments, so don't save or list them.
-        isInline = (Len(NzS(cid)) > 0) Or hidden
-        If (Not isInline) And Len(fn) > 0 Then
-            If n = 0 Then EnsureFolder attDir
+        If Len(fn) > 0 And (Not IsInlineAtt(att, htmlBody)) Then
             safe = SafeFileName(fn)
-            outPath = attDir & "\" & safe
-            k = 1
-            Do While g_FSO.FileExists(outPath)
-                outPath = attDir & "\" & P2(k) & "_" & safe : k = k + 1
-            Loop
-            On Error Resume Next
-            att.SaveAsFile outPath
-            If Err.Number = 0 Then
-                n = n + 1
-                If Len(names) > 0 Then names = names & vbLf
-                names = names & fn        ' original name, exactly as attached
+            key = LCase(safe)
+            If used.Exists(key) Then
+                used(key) = used(key) + 1
+                target = P2(used(key)) & "_" & safe
+            Else
+                used(key) = 0
+                target = safe
             End If
-            Err.Clear
-            On Error GoTo 0
+            outPath = attDir & "\" & target
+            If g_FSO.FileExists(outPath) Then
+                ' already on disk from an earlier run — keep it in the record, no re-save
+                If Len(names) > 0 Then names = names & vbLf
+                names = names & fn
+            Else
+                EnsureFolder attDir
+                On Error Resume Next
+                att.SaveAsFile outPath
+                If Err.Number = 0 Then
+                    newN = newN + 1
+                    If Len(names) > 0 Then names = names & vbLf
+                    names = names & fn        ' original name, exactly as attached
+                End If
+                Err.Clear
+                On Error GoTo 0
+            End If
         End If
     Next
     namesOut = names
-    SaveAttachments = n
+    SaveAttachments = newN
+End Function
+
+' True when an attachment is part of the body rather than a real document:
+'   - it is hidden (PR_ATTACHMENT_HIDDEN), OR
+'   - it has a Content-ID that is actually referenced ("cid:<id>") in the body.
+' A Content-ID alone is NOT enough — Exchange stamps CIDs onto genuine PDF/Office
+' attachments too, and treating those as inline is what silently dropped them.
+Function IsInlineAtt(att, htmlBody)
+    Dim hidden, cid
+    hidden = False : cid = ""
+    On Error Resume Next
+    hidden = att.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x7FFE000B")
+    cid = att.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x3712001F")
+    If Len(NzS(cid)) = 0 Then cid = att.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x3712001E")
+    On Error GoTo 0
+    Err.Clear
+    If hidden Then IsInlineAtt = True : Exit Function
+    cid = Replace(Replace(NzS(cid), "<", ""), ">", "")
+    If Len(cid) > 0 And Len(htmlBody) > 0 Then
+        If InStr(htmlBody, "cid:" & cid) > 0 Then IsInlineAtt = True : Exit Function
+    End If
+    IsInlineAtt = False
 End Function
 
 ' Replace cid: refs with base64 data: URIs from embedded image attachments.
@@ -469,6 +549,100 @@ Function ReadWMeta(path)
         End If
     Next
     Set ReadWMeta = m
+End Function
+
+' ============================================================================
+'  /repair : backfill attachments across the whole synced archive
+' ============================================================================
+' Walk every already-synced .html, re-open its message in Outlook by EntryID,
+' and backfill any real attachments now missing on disk (rewriting the .html in
+' place so its header + index reflect them). This repairs messages synced before
+' the inline-detection fix. Idempotent — messages already complete are untouched.
+Sub RepairArchive()
+    Dim folder : Set folder = g_FSO.GetFolder(SYNC_DIR)
+    Dim f, meta, eid, mi
+    Dim stamp, id12, shortStem, attDir, htmlBody, attNames, newlySaved, fp, htmlPath
+    Dim nSeen, nNoId, nGone, nOk, nRepaired
+    nSeen = 0 : nNoId = 0 : nGone = 0 : nOk = 0 : nRepaired = 0
+
+    ' snapshot filenames first — we rewrite files while iterating
+    Dim list() : ReDim list(1000) : Dim cnt : cnt = 0
+    For Each f In folder.Files
+        If LCase(g_FSO.GetExtensionName(f.Name)) = "html" And Left(f.Name, 1) <> "_" Then
+            If cnt > UBound(list) Then ReDim Preserve list(cnt + 1000)
+            list(cnt) = f.Name : cnt = cnt + 1
+        End If
+    Next
+
+    LogLine "REPAIR  start files=" & cnt
+    Dim i
+    For i = 0 To cnt - 1
+        nSeen = nSeen + 1
+        htmlPath = SYNC_DIR & "\" & list(i)
+        Set meta = ReadWMeta(htmlPath)
+        eid = NzS(meta("entryid"))
+        If Len(eid) = 0 Then
+            nNoId = nNoId + 1
+        Else
+            Set mi = ResolveItem(eid)
+            If mi Is Nothing Then
+                nGone = nGone + 1
+            ElseIf mi.Attachments.Count = 0 Then
+                nOk = nOk + 1
+            Else
+                stamp = FmtFileStamp(mi.ReceivedTime)
+                id12 = Right(NzS(mi.EntryID), 12)
+                shortStem = stamp & "_" & id12
+                attDir = SYNC_DIR & "\" & ATT_SUBDIR & "\" & shortStem
+                htmlBody = "" : On Error Resume Next : htmlBody = mi.HTMLBody : On Error GoTo 0
+                attNames = ""
+                newlySaved = SaveAttachments(mi, attDir, attNames, htmlBody)
+                g_AttCount = g_AttCount + newlySaved
+                If newlySaved > 0 Then
+                    fp = NzS(meta("folder"))
+                    If Len(fp) = 0 Then On Error Resume Next : fp = mi.Parent.FolderPath : On Error GoTo 0
+                    ' rewrite the EXISTING on-disk file (preserve its name)
+                    WriteMessageHtml mi, fp, htmlPath, shortStem, attNames, htmlBody
+                    nRepaired = nRepaired + 1
+                Else
+                    nOk = nOk + 1
+                End If
+            End If
+        End If
+        If (nSeen Mod 250) = 0 Then _
+            LogLine "REPAIR  progress " & nSeen & "/" & cnt & " repaired=" & nRepaired & " att=" & g_AttCount
+    Next
+
+    g_CountRepaired = nRepaired
+    LogLine "REPAIR  done seen=" & nSeen & " repaired=" & nRepaired & " backfill_att=" & g_AttCount & _
+            " gone=" & nGone & " noid=" & nNoId & " ok=" & nOk
+    WScript.Echo "Archive attachment repair complete." & vbCrLf & vbCrLf & _
+        "Messages scanned:       " & nSeen & vbCrLf & _
+        "Repaired (attachments): " & nRepaired & vbCrLf & _
+        "Attachments backfilled: " & g_AttCount & vbCrLf & _
+        "Already complete:       " & nOk & vbCrLf & _
+        "No longer in Outlook:   " & nGone & vbCrLf & _
+        "No EntryID in file:     " & nNoId & vbCrLf & vbCrLf & _
+        "Folder: " & SYNC_DIR
+End Sub
+
+' Resolve a message from its EntryID, trying the default store first and then
+' every store in the profile (Sent/Archive live in other stores; GetItemFromID
+' without a StoreID only searches the default one). Returns Nothing if not found.
+Function ResolveItem(eid)
+    Set ResolveItem = Nothing
+    Dim mi, st
+    On Error Resume Next
+    Set mi = g_ns.GetItemFromID(eid)
+    If Err.Number = 0 And Not (mi Is Nothing) Then Set ResolveItem = mi : Err.Clear : On Error GoTo 0 : Exit Function
+    Err.Clear
+    For Each st In g_ns.Stores
+        Set mi = Nothing
+        Set mi = g_ns.GetItemFromID(eid, st.StoreID)
+        If Err.Number = 0 And Not (mi Is Nothing) Then Set ResolveItem = mi : Err.Clear : On Error GoTo 0 : Exit Function
+        Err.Clear
+    Next
+    On Error GoTo 0
 End Function
 
 ' ============================================================================

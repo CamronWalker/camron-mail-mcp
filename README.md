@@ -41,8 +41,15 @@ Filenames carry the subject for easy browsing:
 |-----|--------------|
 | **Hourly** | Windows Task Scheduler task `Westland - Sync All Mail (hourly)` runs `wscript //B SyncAllMail.vbs` (silent). |
 | **On demand** | Double-click `SyncAllMail.vbs` (silent, shows a "done" popup) **or** `Sync Now.cmd` (console with progress). |
+| **Repair** | `Repair Attachments.cmd` (or `cscript SyncAllMail.vbs /repair`) — re-open every synced message and backfill any attachments missing on disk. Idempotent. |
 | **Test** | `cscript SyncAllMail.vbs "C:\some\temp" 1` — sync last 1 day to a throwaway folder. |
 | **Migrate** | `cscript SyncAllMail.vbs /migrate` — convert legacy `<base>.txt` → `<base>.html`, then delete the `.txt`. |
+
+**Attachments.** A file is treated as a real (saved) attachment unless it is *inline* —
+i.e. hidden, or its `Content-ID` is actually referenced (`cid:…`) by the body. A
+Content-ID alone doesn't make it inline (Exchange stamps CIDs on real PDFs/Office
+docs too). Each sync also **self-heals**: already-synced messages are re-checked and
+any attachment now missing on disk is backfilled (`SELF_HEAL` in the config).
 
 It attaches to the **already-running classic Outlook** via COM (`GetObject`), so
 Outlook must be open and logged in. New Outlook / web won't work (no COM model).
@@ -57,6 +64,7 @@ Outlook must be open and logged in. New Outlook / web won't work (no COM model).
 ```
 SyncAllMail.vbs     the sync engine
 Sync Now.cmd        double-click launcher (console)
+Repair Attachments.cmd  one-time attachment backfill (console)
 docs/MCP-FEATURES.md MCP tool scope
 Mail/               synced mail (gitignored)
 sync.log            run history (gitignored)
