@@ -1,5 +1,6 @@
 # Synced mail is a disposable local copy of the mailbox — never commit it.
-Mail/
+# Anchored to repo root so it doesn't shadow server/src/mail/ or similar paths.
+/Mail/
 *.log
 *.out
 
@@ -14,3 +15,11 @@ desktop.ini
 node_modules/
 .env
 dist/
+server/dist/
+server/node_modules/
+
+# In-memory index cache (derived; rebuilt on demand)
+server/.index/
+
+# SDD scratch (ledger, briefs, reports)
+.superpowers/
